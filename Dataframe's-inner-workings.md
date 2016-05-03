@@ -1,5 +1,3 @@
-# Dataframe's inner workings
-
 This section is for understanding how the torch-dataframe saves the data. Useful if you wish to contribute to the project.
 
 ## Core data
