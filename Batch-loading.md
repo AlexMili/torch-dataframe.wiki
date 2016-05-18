@@ -9,7 +9,7 @@ desired_split = {['train'] = 0.5,
                  ['validate'] = 0.25,
                  ['test'] = 0.25}}
 data = Dataframe('my_large_data.csv')
-data:init(desired_split)
+data:init(Df_Dict(desired_split))
 ```
 
 This will create a random split according to the requested proportions. If you want to reuse the same dataset in multiple projects a good idea is to save the dataset and only run the init function the first time the dataset is required:
@@ -21,9 +21,9 @@ if (paths.filep(my_csv:gsub("[.]csv$", ".t7"))) then
 else
     dataset = Dataframe(my_csv)
     -- Init batch
-    dataset:init_batch{data_types = {['train'] = 0.8,
-                                    ['validate'] = 0.1,
-                                    ['test'] = 0.1},
+    dataset:init_batch{data_types = Df_Dict({['train'] = 0.8,
+                                             ['validate'] = 0.1,
+                                             ['test'] = 0.1}),
                        shuffle = true}
     -- Save the initialized dataset
     print("Saving initialized dataset to: " .. data_path:gsub("[.]csv$", ".t7"))
