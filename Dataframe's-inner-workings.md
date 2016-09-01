@@ -2,19 +2,23 @@ This section is for understanding how the torch-dataframe saves the data. Useful
 
 ## Core data
 
-The core data is saved in the `self.dataset` table. Each entry represents a column designated by a string name without trailing white spaces. All columns are required to be of the same length and missing elements, i.e. `nil` elements are substituted with `nan` (`0/0`) values. As a helper element there is the `self.n_rows` that corresponds to the number of rows in the dataset.
+The core data is saved in the `self.dataset` table. Each entry is a `Dataseries` objects and designated by a string name in the `self.dataset` table, all column names are trimmed. All columns are required to be of the same length and missing elements, i.e. `nil` elements are substituted with `nan` (`0/0`) values. As a helper element there is the `self.n_rows` that corresponds to the number of rows in the dataset. The column order is maintained by the table `self.column_order`.
 
-## Columns
+## `Dataseries` and columns
 
-To maintain a list of available columns the package contains a `self.columns`. In addition to this there is a similar element `self.column_order` that is a numbered list of columns that tracks the correct column order.
-
-## Data schema
-
-The private function `_infer_schema` looks for which columns are numerical and saves that information in the `self.schema` table, a named list with column names and values either 'numerical' or 'string'. The `_infer_schema` also converts string columns that only contain numbers to numerical columns.
+All the data is stored using the `Dataseries` class. The class uses `tds.Vec` for boolean and string variables and `torch.*Tensor` for all numerical data. All the operations that can be performed on a column are available directly at the `Dataseries`. The `Dataframe` generally has a wrapper that takes the column name, retrieves the column using `get_column` and then calls the same column function, i.e. `df:count_na("my_col_name")`, `df:get_column("my_col_name"):count_na()` and `df["$my_col_name"]:count_na()` all do the same thing. 
 
 ## Categoricals
 
-The information on the categorical variables is available in the `self.categorical` table. Each key corresponds to a table where the keys correspond to the categorical levels and the value to their position, e.g. `{["Male"] = 1, ["Female"] = 2}`.
+The information on the categorical variables is available in the `categorical` table within a `Dataseries`. Each key corresponds to a table where the keys correspond to the categorical levels and the value to their position, e.g. `{["Male"] = 1, ["Female"] = 2}`.
+
+# `Df_Subset`
+
+The `Df_Subset` class is a thin wrapper around the `Dataframe` object. It contains only indexes and possibly a label that it uses in order to provide the samplers the data they need. The core concept is that we want to be able to do `get_batch` on a subset and get a random sample from that set of elements.
+
+# `Batchframe`
+
+The `Batchframe` class is returned via the `get_batch` class. It's purpose is to make the `to_tensor` conversion more convenient by allowing loading both a `data` tensor and a `label` tensor per row.
 
 ## Argcheck
 
@@ -35,7 +39,7 @@ _Return value_: boolean
 	{name="self", type="Dataframe"},
 	{name="column_name", type="string", doc="The column to check"},
 	call=function(self, column_name)
-	for _,v in pairs(self.columns) do
+	for _,v in pairs(self.column_order) do
 		if (v == column_name) then
 			return true
 		end
@@ -67,9 +71,14 @@ Dataframe.get_mode = argcheck{
 <a name="Dataframe.get_mode">
 ### Dataframe.get_mode(@ARGP)
 
+Gets the mode for a Dataseries. A mode is defined as the most frequent value.
+Note that if two or more values are equally common then there are several modes.
+The mode is useful as it can be viewed as any algorithms most naive guess where
+it always guesses the same value.
+
 @ARGT
 
-_Return value_: Table
+_Return value_: Table or Dataframe
 ]],
 	{name="self", type="Dataframe"},
 	{name='column_name', type='string', doc='column to inspect'},
@@ -79,45 +88,16 @@ _Return value_: Table
 		the unique values.]]},
 	{name='dropna', type='boolean', default=true,
 	 doc="Don’t include counts of NaN (missing values)."},
-	call=function(self, column_name, normalize, dropna)
+	{name='as_dataframe', type='boolean', default=true,
+	 doc="Return a dataframe"},
+	call=function(self, column_name, normalize, dropna, as_dataframe)
+	self:assert_has_column(column_name)
 
-	local counts = self:value_counts{column_name = column_name,
-	                                 normalize = normalize,
-	                                 dropna = dropna}
-	local max_val = 0/0
-	for _,v in pairs(counts) do
-		if (isnan(max_val) or max_val < v) then
-			max_val  = v
-		end
-	end
-
-	local modes = {}
-	for key,v in pairs(counts) do
-		if (max_val == v) then
-			modes[key] = v
-		end
-	end
-	return modes
-end}
-
-Dataframe.get_mode = argcheck{
-	doc =  [[
-If you provide no column name then all numerical columns will be used
-
-@ARGT
-
-_Return value_: Table
-]],
-	overload=Dataframe.get_mode,
-	{name="self", type="Dataframe"},
-	{name='normalize', type='boolean', default=false,
-	 doc=[[
-	 	If True then the object returned will contain the relative frequencies of
-		the unique values.]]},
-	{name='dropna', type='boolean', default=true,
-	 doc="Don’t include counts of NaN (missing values)."},
-	 call=function(self, normalize, dropna)
-	return self:get_mode(Df_Array(self:get_numerical_colnames()), normalize, dropna)
+	return self:get_column(column_name):get_mode{
+		normalize = normalize,
+		dropna = dropna,
+		as_dataframe = as_dataframe
+	}
 end}
 
 Dataframe.get_mode = argcheck{
@@ -128,24 +108,45 @@ Dataframe.get_mode = argcheck{
 ]],
 	overload=Dataframe.get_mode,
 	{name="self", type="Dataframe"},
-	{name="columns", type="Df_Array", doc="The columns of interest"},
+	{name="columns", type="Df_Array", doc="The columns of interest", opt=true},
 	{name='normalize', type='boolean', default=false,
 	 doc=[[
 	 	If True then the object returned will contain the relative frequencies of
 		the unique values.]]},
 	{name='dropna', type='boolean', default=true,
 	 doc="Don’t include counts of NaN (missing values)."},
-	call=function(self, columns, normalize, dropna)
-	columns = columns.data
+	{name='as_dataframe', type='boolean', default=true,
+	 doc="Return a dataframe"},
+	call=function(self, columns, normalize, dropna, as_dataframe)
+	if (columns) then
+		columns = columns.data
+	else
+		columns = self:get_numerical_colnames()
+	end
 
 	local modes = {}
+	if (as_dataframe) then
+		modes = Dataframe.new()
+	end
+
 	for i = 1,#columns do
 		local cn = columns[i]
-		local key, value =
+		local value =
 			self:get_mode{column_name = cn,
 			              normalize = normalize,
-			              dropna = dropna}
-		modes[cn] = key
+			              dropna = dropna,
+			              as_dataframe = as_dataframe}
+		if (as_dataframe) then
+			value:add_column{
+				column_name = 'Column',
+				pos = 1,
+				default_value = cn,
+				type = "string"
+			}
+			modes:append(value)
+		else
+			modes[cn] = value
+		end
 	end
 
 	return modes
