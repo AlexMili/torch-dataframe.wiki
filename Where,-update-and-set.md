@@ -10,7 +10,7 @@ require 'Dataframe'
 
 
 ```lua
-my_data = Dataframe('../data/realistic_29_row_data.csv')
+my_data = Dataframe('realistic_29_row_data.csv')
 ```
 
 # Checkout the first couple of rows
